@@ -60,8 +60,53 @@ Desktop.ini
 # ==========================================
 *.csv
 *.xlsx
+*.xls
+*.xlsm
+*.xlsb
+*.ods
+*.tsv
 *.parquet
+*.feather
+*.avro
+*.orc
+*.h5
+*.accdb
+*.mdb
+*.pkl
+*.pickle
 *.json
+*.log
+logs/
 *.env
+.env
+.env.*
+*.env.local
 *.db
 *.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.db-journal
+*.pem
+*.key
+*.crt
+*.cer
+*.p12
+*.pfx
+*.jks
+*.keystore
+id_rsa*
+credentials*
+.netrc
+.pypirc
+.aws/
+.ssh/
+
+# ==========================================
+# EXECUTÁVEIS E ARTEFATOS LOCAIS
+# ==========================================
+*.exe
+*.msi
+*.dll
+*.pyd
+*.whl
+*.egg

@@ -1,7 +1,33 @@
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
+from itertools import chain, islice
+import csv
+import re
+
 import pandas as pd
+from openpyxl import load_workbook
 from pathlib import Path
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+
+def detectar_configuracao_csv(caminho):
+    with open(caminho, "rb") as arquivo:
+        amostra = arquivo.read(8192)
+
+    try:
+        texto = amostra.decode("utf-8-sig")
+        encoding = "utf-8-sig"
+    except UnicodeDecodeError:
+        texto = amostra.decode("latin1")
+        encoding = "latin1"
+
+    try:
+        separador = csv.Sniffer().sniff(texto, delimiters=";,").delimiter
+    except csv.Error:
+        separador = ";"
+
+    return separador, encoding
 
 def selecionar_arquivo():
     extensao = combo_extensao.get()
@@ -37,23 +63,84 @@ def converter_dados():
     if not arq_origem or not pasta_dest or not novo_nome:
         messagebox.showwarning("Campos vazios", "Por favor, preencha todos os campos antes de continuar.")
         return
-        
-    caminho_saida = Path(pasta_dest) / f"{novo_nome}.parquet"
+
+    if re.search(r'[<>:"/\\|?*\x00-\x1f]', novo_nome) or Path(novo_nome).name != novo_nome:
+        messagebox.showerror("Nome inválido", "Informe um nome de arquivo sem barras ou caracteres especiais.")
+        return
+
+    try:
+        pasta_saida = Path(pasta_dest)
+        pasta_saida.mkdir(parents=True, exist_ok=True)
+        caminho_saida = pasta_saida / f"{novo_nome}.parquet"
+    except OSError as e:
+        messagebox.showerror("Erro", f"Não foi possível preparar a pasta de destino:\n{str(e)}")
+        return
+
+    if caminho_saida.exists():
+        confirmar = messagebox.askyesno(
+            "Arquivo existente",
+            f"O arquivo já existe:\n{caminho_saida}\n\nDeseja sobrescrevê-lo?"
+        )
+        if not confirmar:
+            lbl_status.config(text="Status: Operação cancelada.", fg="orange")
+            return
     
     lbl_status.config(text="Status: Processando... Aguarde.", fg="blue")
     root.update()
     
     try:
         if extensao == "Excel (.xlsx)":
-            df = pd.read_excel(arq_origem, engine='openpyxl')
-        else:
-            # Tratamento robusto para CSV brasileiro
+            workbook = load_workbook(arq_origem, read_only=True, data_only=True)
             try:
-                df = pd.read_csv(arq_origem, sep=';', encoding='latin1', low_memory=False)
-            except Exception:
-                df = pd.read_csv(arq_origem, sep=',', encoding='utf-8', low_memory=False)
-                
-        df.to_parquet(caminho_saida, index=False)
+                worksheet = workbook.active
+                linhas = worksheet.iter_rows(values_only=True)
+                cabecalho = next(linhas)
+                colunas = [
+                    str(valor) if valor is not None else f"coluna_{indice + 1}"
+                    for indice, valor in enumerate(cabecalho)
+                ]
+
+                writer = None
+                try:
+                    while True:
+                        lote = list(islice(linhas, 50000))
+                        if not lote:
+                            break
+                        df = pd.DataFrame(lote, columns=colunas)
+                        tabela = pa.Table.from_pandas(df, preserve_index=False)
+                        if writer is None:
+                            writer = pq.ParquetWriter(caminho_saida, tabela.schema)
+                        else:
+                            tabela = tabela.cast(writer.schema)
+                        writer.write_table(tabela)
+                finally:
+                    if writer is not None:
+                        writer.close()
+            finally:
+                workbook.close()
+        else:
+            separador, encoding = detectar_configuracao_csv(arq_origem)
+            reader = pd.read_csv(
+                arq_origem,
+                sep=separador,
+                encoding=encoding,
+                low_memory=False,
+                chunksize=50000
+            )
+            primeiro_chunk = next(reader)
+
+            writer = None
+            try:
+                for df in chain([primeiro_chunk], reader):
+                    tabela = pa.Table.from_pandas(df, preserve_index=False)
+                    if writer is None:
+                        writer = pq.ParquetWriter(caminho_saida, tabela.schema)
+                    else:
+                        tabela = tabela.cast(writer.schema)
+                    writer.write_table(tabela)
+            finally:
+                if writer is not None:
+                    writer.close()
         lbl_status.config(text="Status: Concluído com sucesso!", fg="green")
         messagebox.showinfo("Sucesso", f"Arquivo Parquet gerado com sucesso!\nSalvo em: {caminho_saida}")
         
